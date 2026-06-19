@@ -1,0 +1,58 @@
+BrightRidge 4G Cellular SCADA Replacement — Topology (ASCII)
+============================================================
+
+REMOTE SCADA SITE (xN)                 CARRIER (Private APN)            CONTROL CENTERS (AS393986)
+----------------------                 ---------------------            --------------------------
+
+ [RTU / IED / Recloser]
+   DNP3 / Modbus/TCP
+          |
+          | site LAN (/29)
+          v
+ [Cisco IR1101 Gateway]
+  - TPM2 / Secure Boot
+  - IPsec (IKEv2) spoke         SIM A   ===========>  (AT&T FirstNet, Band 14)  ====\
+  - local firewall / ACL  ------+                                                    \
+  - dual-carrier, dual-SIM      |                                                     \   [Private
+                                +-- SIM B ==========>  (Verizon WPN, private APN) =====>  Interconnect]
+                                                                                          (IPsec/MPLS)
+                                                                                              |
+                                                                                              v
+                                                            PRIMARY CONTROL CENTER (PCC)
+                                                            ----------------------------
+                                                            [Palo Alto NGFW (HA pair)]   <-- ESP EAP
+                                                                     |  App-ID DNP3/Modbus
+                                                                     v  Threat Prevention
+                                                            [FlexVPN Hub (Cat8000V/CSR)]
+                                                                     |  iBGP + BFD (primary)
+                                                                     v
+                                                            [OT DMZ (L3.5)]
+                                                              jump host / patch / syslog-SIEM
+                                                              NTP / PKI RA
+                                                                     |
+                                                                     v
+                                                            [Survalent SCADA]
+                                                              VMware / SimpliVity
+                                                                     |
+                              SimpliVity replication + Survalent hot standby (RPO <= 5 min)
+                                                                     |
+                                                                     v
+                                                            BACKUP CONTROL CENTER (BCC)
+                                                            ---------------------------
+                                                            [Palo Alto NGFW (HA)]
+                                                            [FlexVPN Hub (standby, iBGP higher cost)]
+                                                            [Survalent replica @ VMware/SimpliVity]
+
+
+FAILOVER LAYERS
+---------------
+L1 Radio/SIM : dual-SIM/dual-carrier warm-standby bearer ............ 1-5 s
+L2 Tunnel    : IKEv2 DPD + redundant SAs over surviving bearer ...... < 3 s after L1
+L3 Head-end  : iBGP + BFD -> BCC hub; Survalent hot-standby promote .. < 5 s (net) + DR runbook
+
+LATENCY (one-way target <= 100 ms typ / <= 150 ms p95):
+  device 5-15 + LAN/IR1101 3-8 + LTE+core 30-70 + interconnect 5-20 + NGFW/hub/SCADA 5-18
+  => ~48-131 ms one-way ; ~96-262 ms round-trip control+ACK (<< 1000 ms loop)
+
+NOTE: Field /29s never internet-routed. Cellular treated as hostile transport;
+      confidentiality/integrity guaranteed by AES-256-GCM IKEv2, not by the carrier.
